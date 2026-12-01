@@ -1,6 +1,4 @@
-const chromeLauncher = require('chrome-launcher');
-const lighthouse = require('lighthouse');
-const {range, get, concat} = require('lodash');
+const {range, get} = require('lodash');
 const requiredParams = ['url', 'paramName'];
 
 const isHelp = process.argv.slice(2).reduce((res, param) => {
@@ -50,25 +48,32 @@ const url = args.url;
 const count = args.count || 1;
 const paramName = args.paramName;
 
-const getReport = (url) => {
-    return chromeLauncher.launch({chromeFlags: ['--headless', '--ignore-certificate-errors']}).then((chrome) => {
-        const options = {output: 'json', onlyCategories: ['performance'], port: chrome.port};
-        return lighthouse(url, options).then((results) =>
-            chrome.kill().then(() => (results))
-        );
-    });
+async function run() {
+    const {launch} = await import('chrome-launcher');
+    const {default: lighthouse} = await import('lighthouse');
+    const values = [];
+
+    for (const index of range(count)) {
+        console.log('attempt: ', index + 1);
+        const chrome = await launch({chromeFlags: ['--headless', '--ignore-certificate-errors']});
+        try {
+            const report = await lighthouse(url, {
+                output: 'json',
+                onlyCategories: ['performance'],
+                port: chrome.port
+            });
+            const value = get(report, paramName);
+            console.log('result:', value);
+            values.push(value);
+        } finally {
+            await chrome.kill();
+        }
+    }
+
+    console.log('average result', values.reduce((sum, item) => sum + item, 0) / values.length);
 }
 
-range(count).reduce(async (res, index) => {
-    return res.then((result) => {
-        return new Promise((resolve) => {
-            console.log('attempt: ', index + 1);
-            getReport(url).then((report) => {
-                console.log('result:', get(report, paramName));
-                resolve(concat(result, get(report, paramName)));
-            });
-        })
-    });
-}, Promise.resolve([])).then((result) => {
-    console.log('average result', result.reduce((sum, item) => sum + item, 0) / result.length);
+run().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
 });
